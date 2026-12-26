@@ -8,11 +8,12 @@ import (
 )
 
 // ExampleRun shows the shape of a scan. In practice BaseURL is a live loopback
-// control plane you own; here the intent is only to show the call and output.
+// control plane you own; here the target is unreachable on purpose, so no check
+// reports a finding and all four report inconclusive.
 func ExampleRun() {
-	findings := probe.Run(context.Background(), probe.Target{
-		BaseURL: "http://127.0.0.1:0", // unreachable on purpose in the example
+	findings, inconclusive := probe.Run(context.Background(), probe.Target{
+		BaseURL: "http://127.0.0.1:0",
 	})
-	fmt.Println(len(findings) >= 0)
-	// Output: true
+	fmt.Println(len(findings), len(inconclusive))
+	// Output: 0 4
 }

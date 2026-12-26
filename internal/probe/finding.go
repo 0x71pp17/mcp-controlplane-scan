@@ -66,12 +66,21 @@ func orDefault(v, d string) string {
 	return v
 }
 
+// Inconclusive records a check that could not observe its control: the request
+// did not complete, the route was not found, or the response did not show
+// whether the control holds. It is not a pass.
+type Inconclusive struct {
+	Check  string `json:"check"`
+	Reason string `json:"reason"`
+}
+
 // Check is one control-plane probe. Run never mutates real state beyond the
-// request it must send to observe the weakness, and returns nil when the
-// control holds.
+// request it must send to observe the weakness. It returns no findings and a
+// nil error when the control was observed to hold, and a non-nil error when the
+// control could not be observed either way.
 type Check interface {
 	ID() string
-	Run(ctx context.Context, t Target) []Finding
+	Run(ctx context.Context, t Target) ([]Finding, error)
 }
 
 // Registry is the default set of checks, ordered high-impact first.
@@ -84,13 +93,35 @@ func Registry() []Check {
 	}
 }
 
-// Run executes every check in the registry against one target.
-func Run(ctx context.Context, t Target) []Finding {
-	var out []Finding
-	for _, c := range Registry() {
-		out = append(out, c.Run(ctx, t)...)
+// Reachable reports whether the target answers HTTP at all. Callers run it
+// first and stop on an error, so a stopped server or a wrong port is reported
+// as unreachable with one message instead of one inconclusive entry per check.
+func Reachable(ctx context.Context, t Target) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.BaseURL+t.read(), nil)
+	if err != nil {
+		return err
 	}
-	return out
+	resp, err := t.client().Do(req)
+	if err != nil {
+		return err
+	}
+	return resp.Body.Close()
+}
+
+// Run executes every check in the registry against one target. It returns the
+// findings and, separately, every check that could not observe its control. A
+// scan is a clean result only when both are empty.
+func Run(ctx context.Context, t Target) ([]Finding, []Inconclusive) {
+	var out []Finding
+	var inc []Inconclusive
+	for _, c := range Registry() {
+		findings, err := c.Run(ctx, t)
+		out = append(out, findings...)
+		if err != nil {
+			inc = append(inc, Inconclusive{Check: c.ID(), Reason: err.Error()})
+		}
+	}
+	return out, inc
 }
 
 // Report renders findings as human-readable text. An empty slice yields a single
@@ -102,6 +133,16 @@ func Report(findings []Finding) string {
 	var b strings.Builder
 	for _, f := range findings {
 		fmt.Fprintf(&b, "[%s] %s\n    %s\n    fix: %s\n", strings.ToUpper(string(f.Severity)), f.Title, f.Evidence, f.Remediation)
+	}
+	return b.String()
+}
+
+// ReportInconclusive renders the checks that could not observe their control.
+// An empty slice yields an empty string.
+func ReportInconclusive(inc []Inconclusive) string {
+	var b strings.Builder
+	for _, i := range inc {
+		fmt.Fprintf(&b, "[INCONCLUSIVE] %s\n    %s\n", i.Check, i.Reason)
 	}
 	return b.String()
 }
@@ -144,10 +185,12 @@ func Summarize(findings []Finding) Summary {
 }
 
 // Result is the self-describing envelope emitted in JSON mode: the target, when
-// it was scanned, the findings, and their severity tally.
+// it was scanned, the findings, the checks that were inconclusive, and the
+// severity tally.
 type Result struct {
-	Target    string    `json:"target"`
-	ScannedAt time.Time `json:"scanned_at"`
-	Findings  []Finding `json:"findings"`
-	Summary   Summary   `json:"summary"`
+	Target       string         `json:"target"`
+	ScannedAt    time.Time      `json:"scanned_at"`
+	Findings     []Finding      `json:"findings"`
+	Inconclusive []Inconclusive `json:"inconclusive"`
+	Summary      Summary        `json:"summary"`
 }

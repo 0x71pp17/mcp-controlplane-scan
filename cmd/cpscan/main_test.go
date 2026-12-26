@@ -3,7 +3,35 @@ package main
 import (
 	"net/url"
 	"testing"
+
+	"github.com/0x71pp17/mcp-controlplane-scan/internal/probe"
 )
+
+// A scan exits 0 only when every check observed its control and none reported
+// high. An inconclusive check is never a pass, and a high finding outranks it.
+func TestExitCode(t *testing.T) {
+	high := []probe.Finding{{Severity: probe.SevHigh}}
+	info := []probe.Finding{{Severity: probe.SevInfo}}
+	inc := []probe.Inconclusive{{Check: "host-rebind", Reason: "r"}}
+	cases := []struct {
+		name     string
+		findings []probe.Finding
+		inc      []probe.Inconclusive
+		want     int
+	}{
+		{"clean", nil, nil, 0},
+		{"info only", info, nil, 0},
+		{"high", high, nil, 1},
+		{"inconclusive", nil, inc, 4},
+		{"info and inconclusive", info, inc, 4},
+		{"high and inconclusive", high, inc, 1},
+	}
+	for _, c := range cases {
+		if got := exitCode(c.findings, c.inc); got != c.want {
+			t.Errorf("%s: exitCode = %d, want %d", c.name, got, c.want)
+		}
+	}
+}
 
 func TestIsLoopback(t *testing.T) {
 	cases := map[string]bool{

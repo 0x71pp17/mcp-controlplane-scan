@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // NewToken returns a fresh 32-byte session token as hex. Regenerate it at every
@@ -65,7 +66,7 @@ func (s *Server) guard(mutating bool, next http.HandlerFunc) http.HandlerFunc {
 				http.Error(w, "post only", http.StatusMethodNotAllowed)
 				return
 			}
-			if !allowedOrigin(r.Header.Get("Origin")) {
+			if !sameOrigin(r.Header.Get("Origin"), r.Host) {
 				http.Error(w, "bad origin", http.StatusForbidden)
 				return
 			}
@@ -116,7 +117,11 @@ func allowedHost(host string) bool {
 	return h == "127.0.0.1" || h == "localhost" || h == "::1"
 }
 
-func allowedOrigin(raw string) bool {
+// sameOrigin reports whether an Origin header names exactly the http origin the
+// request was sent to: scheme, host, and port. host is the request's Host,
+// which allowedHost has already pinned to a loopback name, so a page served
+// from another port on the same machine is a different origin and is refused.
+func sameOrigin(raw, host string) bool {
 	if raw == "" {
 		return false
 	}
@@ -124,6 +129,5 @@ func allowedOrigin(raw string) bool {
 	if err != nil {
 		return false
 	}
-	h := u.Hostname()
-	return h == "127.0.0.1" || h == "localhost" || h == "::1"
+	return u.Scheme == "http" && strings.EqualFold(u.Host, host) && raw == "http://"+u.Host
 }
